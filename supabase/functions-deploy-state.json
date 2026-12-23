@@ -1,0 +1,13 @@
+{
+  "projectId": "73889739",
+  "functions": {
+    "contact-webhook": {
+      "hasChanged": false,
+      "hash": "eaaa5af8ced86a1b0d23e8d31efbebacb5d6b7887ef7656cb972b584ced37346"
+    },
+    "send-email": {
+      "hasChanged": false,
+      "hash": "c3fa34e55ee15b99f5087ac5ee16429cd24a2a25900509603c8de00fa5f7e073"
+    }
+  }
+}

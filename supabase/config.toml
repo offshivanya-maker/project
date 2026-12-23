@@ -1,0 +1,10 @@
+project_id = "xenopias"
+
+[functions.send-email]
+verify_jwt = true
+
+[functions.contact-webhook]
+verify_jwt = false
+
+[functions.email-webhook]
+verify_jwt = false
