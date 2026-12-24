@@ -8,9 +8,10 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import { useSeo } from '@/hooks/useSeo';
 import { Spinner, EmptyState } from '@/components/ui';
+import { InboxTab } from '@/components/InboxTab';
 import type { Notification, Resource, Article, ContactMessage } from '@/lib/types';
 
-type Tab = 'overview' | 'saved' | 'notifications' | 'settings';
+type Tab = 'overview' | 'inbox' | 'saved' | 'notifications' | 'settings';
 
 export function DashboardPage() {
   const { profile, user, refreshProfile } = useAuth();
@@ -20,6 +21,7 @@ export function DashboardPage() {
 
   const tabs: { key: Tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { key: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { key: 'inbox', label: 'Inbox', icon: Mail },
     { key: 'saved', label: 'Saved resources', icon: Bookmark },
     { key: 'notifications', label: 'Notifications', icon: Bell },
     { key: 'settings', label: 'Settings', icon: Settings },
@@ -56,6 +58,7 @@ export function DashboardPage() {
 
         <div className="mt-8">
           {tab === 'overview' && <OverviewTab onGoTo={(t) => setTab(t)} />}
+          {tab === 'inbox' && <InboxTab />}
           {tab === 'saved' && <SavedTab />}
           {tab === 'notifications' && <NotificationsTab />}
           {tab === 'settings' && <SettingsTab profile={profile} email={user?.email ?? ''} onSaved={refreshProfile} />}
