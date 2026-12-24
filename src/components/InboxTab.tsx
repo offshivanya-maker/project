@@ -7,6 +7,107 @@ import {
 	type MailContext,
 } from "../lib/mail";
 
+function decodeQuotedPrintable(input: string): string {
+	const softUnwrapped = input.replace(/=\r?\n/g, "");
+	const bytes: number[] = [];
+	for (let i = 0; i < softUnwrapped.length; i++) {
+		const ch = softUnwrapped[i];
+		if (ch === "=" && /^[0-9A-Fa-f]{2}$/.test(softUnwrapped.slice(i + 1, i + 3))) {
+			bytes.push(parseInt(softUnwrapped.slice(i + 1, i + 3), 16));
+			i += 2;
+		} else {
+			bytes.push(ch.charCodeAt(0));
+		}
+	}
+	return new TextDecoder("utf-8", { fatal: false }).decode(new Uint8Array(bytes));
+}
+
+function decodeBase64Utf8(input: string): string {
+	const cleaned = input.replace(/[^A-Za-z0-9+/=]/g, "");
+	if (!cleaned) return "";
+	const binary = atob(cleaned);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) {
+		bytes[i] = binary.charCodeAt(i);
+	}
+	return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+}
+
+function decodePart(body: string, headers: string): string {
+	const encMatch = headers.match(/^content-transfer-encoding:\s*([^\r\n]+)/im);
+	const enc = (encMatch?.[1] ?? "").toLowerCase();
+	if (enc.includes("base64")) {
+		try {
+			return decodeBase64Utf8(body);
+		} catch {
+			return body;
+		}
+	}
+	if (enc.includes("quoted-printable")) {
+		return decodeQuotedPrintable(body);
+	}
+	return body;
+}
+
+function stripHtmlToText(html: string): string {
+	return html
+		.replace(/<style[\s\S]*?<\/style>/gi, " ")
+		.replace(/<script[\s\S]*?<\/script>/gi, " ")
+		.replace(/<br\s*\/?>/gi, "\n")
+		.replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
+		.replace(/<[^>]+>/g, " ")
+		.replace(/&nbsp;/gi, " ")
+		.replace(/&amp;/gi, "&")
+		.replace(/&lt;/gi, "<")
+		.replace(/&gt;/gi, ">")
+		.replace(/&quot;/gi, '"')
+		.replace(/&#39;/gi, "'")
+		.replace(/[ \t]+\n/g, "\n")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+}
+
+function cleanEmailBody(mail: EmailRow): string {
+	const directText = (mail.text_body ?? "").trim();
+	const directHtml = (mail.html_body ?? "").trim();
+
+	const source = directText || directHtml;
+	if (!source) return "(empty body)";
+
+	const boundaryMatch = source.match(/--([A-Za-z0-9'()+_,-./:=? ]{3,})/);
+	if (boundaryMatch || /Content-Type:\s*multipart\//i.test(source)) {
+		const boundary = boundaryMatch?.[1]?.trim();
+		const parts = boundary ? source.split(`--${boundary}`) : [source];
+		let plainText = "";
+		let htmlText = "";
+
+		for (const part of parts) {
+			const trimmed = part.trim();
+			if (!trimmed || trimmed === "--") continue;
+			const cleanPart = trimmed.endsWith("--") ? trimmed.slice(0, -2).trim() : trimmed;
+			const split = cleanPart.match(/\r?\n\r?\n/);
+			const headers = split ? cleanPart.slice(0, split.index) : "";
+			const body = split ? cleanPart.slice((split.index ?? 0) + split[0].length) : cleanPart;
+			const decoded = decodePart(body, headers).trim();
+
+			if (/text\/plain/i.test(headers) && !plainText) {
+				plainText = decoded;
+			} else if (/text\/html/i.test(headers) && !htmlText) {
+				htmlText = stripHtmlToText(decoded);
+			}
+		}
+
+		if (plainText) return plainText;
+		if (htmlText) return htmlText;
+	}
+
+	if (!directText && directHtml) {
+		return stripHtmlToText(directHtml);
+	}
+
+	return directText;
+}
+
 export function InboxTab() {
 	const [ctx, setCtx] = useState<MailContext | null>(null);
 	const [selectedMailbox, setSelectedMailbox] = useState<string>("ALL");
@@ -159,7 +260,7 @@ export function InboxTab() {
 						</div>
 						<hr className="opacity-20" />
 						<pre className="whitespace-pre-wrap break-words text-xs font-sans">
-							{activeEmail.text_body || "(empty body)"}
+							{cleanEmailBody(activeEmail)}
 						</pre>
 					</div>
 				) : (
