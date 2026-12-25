@@ -1,0 +1,10 @@
+name = "xenopias-send-email"
+main = "send-email.ts"
+compatibility_date = "2026-03-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://xenopias.com,https://www.xenopias.com"
+
+[[routes]]
+pattern = "api.xenopias.com/send-email"
+custom_domain = true
