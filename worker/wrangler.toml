@@ -5,6 +5,6 @@ compatibility_date = "2026-03-01"
 [vars]
 ALLOWED_ORIGINS = "https://xenopias.com,https://www.xenopias.com"
 
-[[routes]]
-pattern = "api.xenopias.com/send-email"
-custom_domain = true
+routes = [
+  { pattern = "api.xenopias.com", custom_domain = true }
+]
