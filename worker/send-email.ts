@@ -5,6 +5,11 @@ export interface Env {
 	ALLOWED_ORIGINS?: string; // e.g. "https://xenopias.com,https://www.xenopias.com"
 }
 
+export interface EmailAttachment {
+	filename: string;
+	content: string; // base64 without data-URL prefix
+}
+
 interface SendEmailPayload {
 	from: string;
 	to: string | string[];
@@ -12,6 +17,7 @@ interface SendEmailPayload {
 	text?: string;
 	html?: string;
 	replyTo?: string;
+	attachments?: EmailAttachment[];
 }
 
 function corsHeaders(origin: string | null, allowedOrigins?: string): HeadersInit {
@@ -70,7 +76,6 @@ async function verifyUserAndMailbox(
 		return { ok: false, reason: "User not found" };
 	}
 
-	// Verify the user actually owns this `from` mailbox in Supabase `mailboxes`
 	const encodedAddr = encodeURIComponent(fromAddress.toLowerCase());
 	const mbRes = await fetch(
 		`${env.SUPABASE_URL}/rest/v1/mailboxes?user_id=eq.${user.id}&address=eq.${encodedAddr}&select=id,address`,
@@ -123,10 +128,13 @@ export default {
 		const subject = (payload.subject ?? "").trim() || "(no subject)";
 		const text = payload.text?.trim() || undefined;
 		const html = payload.html?.trim() || undefined;
+		const attachments = (payload.attachments ?? []).filter(
+			(item) => Boolean(item?.filename) && Boolean(item?.content)
+		);
 
-		if (!from || toList.length === 0 || (!text && !html)) {
+		if (!from || toList.length === 0 || (!text && !html && attachments.length === 0)) {
 			return jsonResponse(
-				{ error: "from, to, and text/html are required" },
+				{ error: "from, to, and text/html/attachments are required" },
 				400,
 				origin,
 				env.ALLOWED_ORIGINS
@@ -135,7 +143,12 @@ export default {
 
 		const auth = await verifyUserAndMailbox(env, request.headers.get("Authorization"), from);
 		if (!auth.ok) {
-			return jsonResponse({ error: auth.reason ?? "Unauthorized" }, 403, origin, env.ALLOWED_ORIGINS);
+			return jsonResponse(
+				{ error: auth.reason ?? "Unauthorized" },
+				403,
+				origin,
+				env.ALLOWED_ORIGINS
+			);
 		}
 
 		const resendRes = await fetch("https://api.resend.com/emails", {
@@ -151,6 +164,7 @@ export default {
 				...(text ? { text } : {}),
 				...(html ? { html } : {}),
 				...(payload.replyTo ? { reply_to: payload.replyTo } : {}),
+				...(attachments.length > 0 ? { attachments } : {}),
 			}),
 		});
 
