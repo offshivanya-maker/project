@@ -68,10 +68,10 @@ export function HomePage() {
             <span className="h-1.5 w-1.5 rounded-full bg-cyber-400 animate-pulse-glow" />
             Premium Cybersecurity Ecosystem
           </span>
-          <h1 className="mt-6 max-w-4xl font-display text-4xl font-bold leading-[1.15] tracking-tight text-white sm:text-6xl lg:text-7xl animate-fade-up">
+          <h1 className="mt-6 max-w-4xl font-display text-4xl font-bold leading-[1.15] tracking-tight text-white sm:text-6xl lg:text-7xl">
             Explore. Learn. <span className="text-gradient glow-text">Secure.</span> Innovate.
           </h1>
-          <p className="mt-6 max-w-2xl text-lg leading-relaxed text-ink-300 animate-fade-up">
+          <p className="mt-6 max-w-2xl text-lg leading-relaxed text-ink-300">
             XENOPIAS is a cybersecurity learning community and platform covering ethical hacking,
             OSINT and digital defense — with a curated tool arsenal, structured courses and an
             active Telegram ecosystem.
