@@ -7,6 +7,18 @@ import {
 	type MailContext,
 } from "../lib/mail";
 
+function decodeHtmlEntities(input: string): string {
+	return input
+		.replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+		.replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+		.replace(/&nbsp;/gi, " ")
+		.replace(/&amp;/gi, "&")
+		.replace(/&lt;/gi, "<")
+		.replace(/&gt;/gi, ">")
+		.replace(/&quot;/gi, '"')
+		.replace(/&#39;/gi, "'");
+}
+
 function decodeQuotedPrintable(input: string): string {
 	const softUnwrapped = input.replace(/=\r?\n/g, "");
 	const bytes: number[] = [];
@@ -50,36 +62,30 @@ function decodePart(body: string, headers: string): string {
 }
 
 function stripHtmlToText(html: string): string {
-	return html
+	const stripped = html
 		.replace(/<style[\s\S]*?<\/style>/gi, " ")
 		.replace(/<script[\s\S]*?<\/script>/gi, " ")
 		.replace(/<br\s*\/?>/gi, "\n")
 		.replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
 		.replace(/<[^>]+>/g, " ")
-		.replace(/&nbsp;/gi, " ")
-		.replace(/&amp;/gi, "&")
-		.replace(/&lt;/gi, "<")
-		.replace(/&gt;/gi, ">")
-		.replace(/&quot;/gi, '"')
-		.replace(/&#39;/gi, "'")
 		.replace(/[ \t]+\n/g, "\n")
 		.replace(/\n{3,}/g, "\n\n")
 		.trim();
+	return decodeHtmlEntities(stripped);
 }
 
-function cleanEmailBody(mail: EmailRow): string {
+function extractBodies(mail: EmailRow): { text: string; html: string | null } {
 	const directText = (mail.text_body ?? "").trim();
 	const directHtml = (mail.html_body ?? "").trim();
-
 	const source = directText || directHtml;
-	if (!source) return "(empty body)";
+	if (!source) return { text: "(empty body)", html: null };
 
 	const boundaryMatch = source.match(/--([A-Za-z0-9'()+_,-./:=? ]{3,})/);
 	if (boundaryMatch || /Content-Type:\s*multipart\//i.test(source)) {
 		const boundary = boundaryMatch?.[1]?.trim();
 		const parts = boundary ? source.split(`--${boundary}`) : [source];
 		let plainText = "";
-		let htmlText = "";
+		let htmlContent = "";
 
 		for (const part of parts) {
 			const trimmed = part.trim();
@@ -91,21 +97,26 @@ function cleanEmailBody(mail: EmailRow): string {
 			const decoded = decodePart(body, headers).trim();
 
 			if (/text\/plain/i.test(headers) && !plainText) {
-				plainText = decoded;
-			} else if (/text\/html/i.test(headers) && !htmlText) {
-				htmlText = stripHtmlToText(decoded);
+				plainText = decodeHtmlEntities(decoded);
+			} else if (/text\/html/i.test(headers) && !htmlContent) {
+				htmlContent = decoded;
 			}
 		}
 
-		if (plainText) return plainText;
-		if (htmlText) return htmlText;
+		return {
+			text: plainText || (htmlContent ? stripHtmlToText(htmlContent) : source),
+			html: htmlContent || null,
+		};
 	}
 
-	if (!directText && directHtml) {
-		return stripHtmlToText(directHtml);
+	if (directHtml) {
+		return {
+			text: directText ? decodeHtmlEntities(directText) : stripHtmlToText(directHtml),
+			html: directHtml,
+		};
 	}
 
-	return directText;
+	return { text: decodeHtmlEntities(directText), html: null };
 }
 
 export function InboxTab() {
@@ -113,8 +124,18 @@ export function InboxTab() {
 	const [selectedMailbox, setSelectedMailbox] = useState<string>("ALL");
 	const [emails, setEmails] = useState<EmailRow[]>([]);
 	const [activeEmail, setActiveEmail] = useState<EmailRow | null>(null);
+	const [viewMode, setViewMode] = useState<"html" | "text">("html");
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
+
+	// Compose state
+	const [showCompose, setShowCompose] = useState(false);
+	const [composeFrom, setComposeFrom] = useState("");
+	const [composeTo, setComposeTo] = useState("");
+	const [composeSubject, setComposeSubject] = useState("");
+	const [composeBody, setComposeBody] = useState("");
+	const [sending, setSending] = useState(false);
+	const [sendStatus, setSendStatus] = useState<string | null>(null);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -128,6 +149,7 @@ export function InboxTab() {
 					? "ALL"
 					: context.mailboxes[0] ?? "";
 				setSelectedMailbox(initialMailbox);
+				setComposeFrom(context.mailboxes[0] ?? "");
 			} catch (err) {
 				if (!cancelled) {
 					setError(err instanceof Error ? err.message : "Failed to load context");
@@ -186,87 +208,249 @@ export function InboxTab() {
 		}
 	}
 
+	async function handleSendEmail(e: React.FormEvent) {
+		e.preventDefault();
+		if (!composeTo.trim() || !composeFrom.trim()) return;
+		setSending(true);
+		setSendStatus(null);
+		try {
+			const res = await fetch("/api/send-email", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					from: composeFrom,
+					to: composeTo.trim(),
+					subject: composeSubject.trim() || "(no subject)",
+					text: composeBody,
+				}),
+			});
+			if (!res.ok) {
+				const errText = await res.text();
+				throw new Error(errText || "Failed to send email");
+			}
+			setSendStatus("Email sent successfully!");
+			setComposeTo("");
+			setComposeSubject("");
+			setComposeBody("");
+			setTimeout(() => {
+				setShowCompose(false);
+				setSendStatus(null);
+			}, 1200);
+		} catch (err) {
+			setSendStatus(err instanceof Error ? err.message : "Send failed");
+		} finally {
+			setSending(false);
+		}
+	}
+
+	const activeParsed = activeEmail ? extractBodies(activeEmail) : null;
+
 	if (loading && !ctx) return <div className="p-4 text-sm">Loading inbox...</div>;
 	if (error) return <div className="p-4 text-sm text-red-500">{error}</div>;
 
 	return (
-		<div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4">
-			<div className="md:col-span-1 border rounded-lg overflow-hidden">
-				<div className="p-3 border-b flex items-center justify-between gap-2">
-					<span className="font-semibold text-sm">
-						{ctx?.isAdmin ? "Admin Inbox" : "My Mailboxes"}
-					</span>
-					<select
-						value={selectedMailbox}
-						onChange={(e) => setSelectedMailbox(e.target.value)}
-						className="border rounded px-2 py-1 text-xs bg-transparent"
-					>
-						{ctx?.isAdmin && <option value="ALL">All mailboxes</option>}
-						{(ctx?.mailboxes ?? []).map((addr) => (
-							<option key={addr} value={addr}>
-								{addr}
-							</option>
-						))}
-					</select>
+		<div className="space-y-3 p-4">
+			<div className="flex items-center justify-end">
+				<button
+					type="button"
+					onClick={() => setShowCompose(true)}
+					className="px-3 py-1.5 rounded-md bg-blue-600 text-white text-xs font-medium hover:bg-blue-500"
+				>
+					+ Compose
+				</button>
+			</div>
+
+			<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+				<div className="md:col-span-1 border rounded-lg overflow-hidden">
+					<div className="p-3 border-b flex items-center justify-between gap-2">
+						<span className="font-semibold text-sm">
+							{ctx?.isAdmin ? "Admin Inbox" : "My Mailboxes"}
+						</span>
+						<select
+							value={selectedMailbox}
+							onChange={(e) => setSelectedMailbox(e.target.value)}
+							className="border rounded px-2 py-1 text-xs bg-transparent"
+						>
+							{ctx?.isAdmin && <option value="ALL">All mailboxes</option>}
+							{(ctx?.mailboxes ?? []).map((addr) => (
+								<option key={addr} value={addr}>
+									{addr}
+								</option>
+							))}
+						</select>
+					</div>
+
+					<div className="divide-y max-h-[70vh] overflow-y-auto">
+						{emails.length === 0 ? (
+							<div className="p-4 text-xs opacity-70">No emails found.</div>
+						) : (
+							emails.map((mail) => (
+								<button
+									key={mail.id}
+									type="button"
+									onClick={() => handleSelectEmail(mail)}
+									className={`w-full text-left p-3 hover:opacity-90 ${
+										activeEmail?.id === mail.id ? "bg-white/10" : ""
+									}`}
+								>
+									<div className="flex items-center justify-between gap-2">
+										<span
+											className={`text-xs truncate ${
+												mail.is_read ? "opacity-75" : "font-bold"
+											}`}
+										>
+											{mail.subject || "(no subject)"}
+										</span>
+										{!mail.is_read && (
+											<span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
+										)}
+									</div>
+									<div className="text-[11px] opacity-70 truncate mt-0.5">
+										{mail.from_address} → {mail.mailbox_address}
+									</div>
+								</button>
+							))
+						)}
+					</div>
 				</div>
 
-				<div className="divide-y max-h-[70vh] overflow-y-auto">
-					{emails.length === 0 ? (
-						<div className="p-4 text-xs opacity-70">No emails found.</div>
+				<div className="md:col-span-2 border rounded-lg p-4 min-h-[360px]">
+					{activeEmail && activeParsed ? (
+						<div className="space-y-3">
+							<div className="flex items-start justify-between gap-2">
+								<div>
+									<h2 className="text-base font-semibold">
+										{activeEmail.subject || "(no subject)"}
+									</h2>
+									<div className="text-xs opacity-75 mt-1">
+										From: {activeEmail.from_address} | To: {activeEmail.to_address}
+									</div>
+									<div className="text-[11px] opacity-60">
+										{new Date(activeEmail.created_at).toLocaleString()}
+									</div>
+								</div>
+								{activeParsed.html && (
+									<div className="flex items-center gap-1 border rounded p-0.5 text-[11px]">
+										<button
+											type="button"
+											onClick={() => setViewMode("html")}
+											className={`px-2 py-0.5 rounded ${
+												viewMode === "html" ? "bg-white/15 font-medium" : "opacity-70"
+											}`}
+										>
+											HTML
+										</button>
+										<button
+											type="button"
+											onClick={() => setViewMode("text")}
+											className={`px-2 py-0.5 rounded ${
+												viewMode === "text" ? "bg-white/15 font-medium" : "opacity-70"
+											}`}
+										>
+											Text
+										</button>
+									</div>
+								)}
+							</div>
+							<hr className="opacity-20" />
+							{activeParsed.html && viewMode === "html" ? (
+								<iframe
+									title="email-preview"
+									sandbox=""
+									srcDoc={activeParsed.html}
+									className="w-full min-h-[420px] rounded bg-white border-0"
+								/>
+							) : (
+								<pre className="whitespace-pre-wrap break-words text-xs font-sans">
+									{activeParsed.text}
+								</pre>
+							)}
+						</div>
 					) : (
-						emails.map((mail) => (
-							<button
-								key={mail.id}
-								type="button"
-								onClick={() => handleSelectEmail(mail)}
-								className={`w-full text-left p-3 hover:opacity-90 ${
-									activeEmail?.id === mail.id ? "bg-white/10" : ""
-								}`}
-							>
-								<div className="flex items-center justify-between gap-2">
-									<span
-										className={`text-xs truncate ${
-											mail.is_read ? "opacity-75" : "font-bold"
-										}`}
-									>
-										{mail.subject || "(no subject)"}
-									</span>
-									{!mail.is_read && (
-										<span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
-									)}
-								</div>
-								<div className="text-[11px] opacity-70 truncate mt-0.5">
-									{mail.from_address} → {mail.mailbox_address}
-								</div>
-							</button>
-						))
+						<div className="text-sm opacity-70">Select an email to read.</div>
 					)}
 				</div>
 			</div>
 
-			<div className="md:col-span-2 border rounded-lg p-4 min-h-[320px]">
-				{activeEmail ? (
-					<div className="space-y-3">
-						<div>
-							<h2 className="text-base font-semibold">
-								{activeEmail.subject || "(no subject)"}
-							</h2>
-							<div className="text-xs opacity-75 mt-1">
-								From: {activeEmail.from_address} | To: {activeEmail.to_address}
-							</div>
-							<div className="text-[11px] opacity-60">
-								{new Date(activeEmail.created_at).toLocaleString()}
-							</div>
+			{showCompose && (
+				<div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+					<form
+						onSubmit={handleSendEmail}
+						className="w-full max-w-lg rounded-lg border bg-zinc-900 p-4 space-y-3"
+					>
+						<div className="flex items-center justify-between">
+							<h3 className="text-sm font-semibold">Compose Email</h3>
+							<button
+								type="button"
+								onClick={() => setShowCompose(false)}
+								className="text-xs opacity-70 hover:opacity-100"
+							>
+								Close
+							</button>
 						</div>
-						<hr className="opacity-20" />
-						<pre className="whitespace-pre-wrap break-words text-xs font-sans">
-							{cleanEmailBody(activeEmail)}
-						</pre>
-					</div>
-				) : (
-					<div className="text-sm opacity-70">Select an email to read.</div>
-				)}
-			</div>
+
+						<select
+							value={composeFrom}
+							onChange={(e) => setComposeFrom(e.target.value)}
+							className="w-full border rounded px-2 py-1.5 text-xs bg-zinc-950"
+							required
+						>
+							{(ctx?.mailboxes ?? []).map((addr) => (
+								<option key={addr} value={addr}>
+									From: {addr}
+								</option>
+							))}
+						</select>
+
+						<input
+							type="email"
+							placeholder="To: recipient@example.com"
+							value={composeTo}
+							onChange={(e) => setComposeTo(e.target.value)}
+							className="w-full border rounded px-2 py-1.5 text-xs bg-zinc-950"
+							required
+						/>
+
+						<input
+							type="text"
+							placeholder="Subject"
+							value={composeSubject}
+							onChange={(e) => setComposeSubject(e.target.value)}
+							className="w-full border rounded px-2 py-1.5 text-xs bg-zinc-950"
+						/>
+
+						<textarea
+							placeholder="Write your message..."
+							value={composeBody}
+							onChange={(e) => setComposeBody(e.target.value)}
+							rows={7}
+							className="w-full border rounded px-2 py-1.5 text-xs bg-zinc-950"
+							required
+						/>
+
+						{sendStatus && (
+							<div className="text-xs text-blue-400">{sendStatus}</div>
+						)}
+
+						<div className="flex justify-end gap-2">
+							<button
+								type="button"
+								onClick={() => setShowCompose(false)}
+								className="px-3 py-1.5 rounded text-xs border opacity-80"
+							>
+								Cancel
+							</button>
+							<button
+								type="submit"
+								disabled={sending}
+								className="px-3 py-1.5 rounded text-xs bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50"
+							>
+								{sending ? "Sending..." : "Send"}
+							</button>
+						</div>
+					</form>
+				</div>
+			)}
 		</div>
 	);
 }
