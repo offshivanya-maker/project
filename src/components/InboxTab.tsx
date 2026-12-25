@@ -272,7 +272,9 @@ export function InboxTab() {
 				throw new Error("Session expired — please sign in again.");
 			}
 
-			const endpoint = import.meta.env.VITE_SEND_EMAIL_URL || "/api/send-email";
+			const endpoint =
+                	import.meta.env.VITE_SEND_EMAIL_URL ||
+                	"https://api.xenopias.com/send-email";
 			const res = await fetch(endpoint, {
 				method: "POST",
 				headers: {
