@@ -51,8 +51,8 @@ export default {
       },
       keyframes: {
         'fade-up': {
-          '0%': { opacity: '0', transform: 'translateY(16px)' },
-          '100%': { opacity: '1', transform: 'translateY(0)' },
+          '0%': { transform: 'translateY(12px)' },
+          '100%': { transform: 'translateY(0)' },
         },
         'fade-in': {
           '0%': { opacity: '0' },
@@ -68,7 +68,7 @@ export default {
         },
       },
       animation: {
-        'fade-up': 'fade-up 0.6s ease-out both',
+        'fade-up': 'fade-up 0.45s ease-out both',
         'fade-in': 'fade-in 0.5s ease-out both',
         'pulse-glow': 'pulse-glow 3s ease-in-out infinite',
         'grid-move': 'grid-move 8s linear infinite',
