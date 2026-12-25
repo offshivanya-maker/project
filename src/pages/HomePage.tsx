@@ -27,8 +27,9 @@ const heroStats = [
 
 export function HomePage() {
   useSeo({
-    title: 'Explore. Learn. Secure. Innovate.',
-    description: 'XENOPIAS is a premium cybersecurity platform for ethical hacking, OSINT, security learning and a thriving Telegram community.',
+    title: 'Explore. Learn. Secure. Innovate. | XENOPIAS Cybersecurity & OSINT',
+    description:
+      'XENOPIAS is an ethics-first cybersecurity platform for ethical hacking, OSINT labs, practical courses, curated tools, and an active Telegram community.',
   });
 
   const [articles, setArticles] = useState<Article[]>([]);
