@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { supabase } from "../lib/supabase";
 import {
 	fetchInbox,
 	getUserMailContext,
@@ -6,6 +7,27 @@ import {
 	type EmailRow,
 	type MailContext,
 } from "../lib/mail";
+
+interface OutgoingAttachment {
+	filename: string;
+	content: string; // base64 without data-URL prefix
+	size: number;
+}
+
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB per file
+
+function fileToBase64(file: File): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => {
+			const result = String(reader.result ?? "");
+			const commaIdx = result.indexOf(",");
+			resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+		};
+		reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+		reader.readAsDataURL(file);
+	});
+}
 
 function decodeHtmlEntities(input: string): string {
 	return input
@@ -134,6 +156,7 @@ export function InboxTab() {
 	const [composeTo, setComposeTo] = useState("");
 	const [composeSubject, setComposeSubject] = useState("");
 	const [composeBody, setComposeBody] = useState("");
+	const [attachments, setAttachments] = useState<OutgoingAttachment[]>([]);
 	const [sending, setSending] = useState(false);
 	const [sendStatus, setSendStatus] = useState<string | null>(null);
 
@@ -208,30 +231,76 @@ export function InboxTab() {
 		}
 	}
 
+	async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+		const files = Array.from(e.target.files ?? []);
+		if (files.length === 0) return;
+
+		setSendStatus(null);
+		const nextFiles: OutgoingAttachment[] = [];
+
+		for (const file of files) {
+			if (file.size > MAX_ATTACHMENT_BYTES) {
+				setSendStatus(`"${file.name}" 10 MB limit se bada hai.`);
+				continue;
+			}
+			const content = await fileToBase64(file);
+			nextFiles.push({
+				filename: file.name,
+				content,
+				size: file.size,
+			});
+		}
+
+		setAttachments((prev) => [...prev, ...nextFiles]);
+		e.target.value = "";
+	}
+
+	function removeAttachment(index: number) {
+		setAttachments((prev) => prev.filter((_, i) => i !== index));
+	}
+
 	async function handleSendEmail(e: React.FormEvent) {
 		e.preventDefault();
 		if (!composeTo.trim() || !composeFrom.trim()) return;
 		setSending(true);
 		setSendStatus(null);
+
 		try {
-			const res = await fetch("/api/send-email", {
+			const { data: sessionData } = await supabase.auth.getSession();
+			const token = sessionData.session?.access_token;
+			if (!token) {
+				throw new Error("Session expired — please sign in again.");
+			}
+
+			const endpoint = import.meta.env.VITE_SEND_EMAIL_URL || "/api/send-email";
+			const res = await fetch(endpoint, {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${token}`,
+				},
 				body: JSON.stringify({
 					from: composeFrom,
 					to: composeTo.trim(),
 					subject: composeSubject.trim() || "(no subject)",
 					text: composeBody,
+					attachments: attachments.map(({ filename, content }) => ({
+						filename,
+						content,
+					})),
 				}),
 			});
+
 			if (!res.ok) {
 				const errText = await res.text();
 				throw new Error(errText || "Failed to send email");
 			}
+
 			setSendStatus("Email sent successfully!");
 			setComposeTo("");
 			setComposeSubject("");
 			setComposeBody("");
+			setAttachments([]);
 			setTimeout(() => {
 				setShowCompose(false);
 				setSendStatus(null);
@@ -423,10 +492,43 @@ export function InboxTab() {
 							placeholder="Write your message..."
 							value={composeBody}
 							onChange={(e) => setComposeBody(e.target.value)}
-							rows={7}
+							rows={6}
 							className="w-full border rounded px-2 py-1.5 text-xs bg-zinc-950"
 							required
 						/>
+
+						<div className="space-y-2">
+							<label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded border text-xs cursor-pointer hover:bg-white/5">
+								<span>Attach PDF / Document</span>
+								<input
+									type="file"
+									multiple
+									accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.png,.jpg,.jpeg,.webp,.zip"
+									onChange={handleFileChange}
+									className="hidden"
+								/>
+							</label>
+
+							{attachments.length > 0 && (
+								<div className="flex flex-wrap gap-1.5">
+									{attachments.map((file, idx) => (
+										<span
+											key={`${file.filename}-${idx}`}
+											className="inline-flex items-center gap-1.5 px-2 py-1 rounded bg-zinc-800 text-[11px]"
+										>
+											<span className="truncate max-w-[200px]">{file.filename}</span>
+											<button
+												type="button"
+												onClick={() => removeAttachment(idx)}
+												className="opacity-70 hover:opacity-100"
+											>
+												×
+											</button>
+										</span>
+									))}
+								</div>
+							)}
+						</div>
 
 						{sendStatus && (
 							<div className="text-xs text-blue-400">{sendStatus}</div>
